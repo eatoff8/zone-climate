@@ -24,8 +24,9 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     manager = hass.data[DOMAIN][entry.entry_id]
+    unit = hass.config.units.temperature_unit
     entities = [
-        ZoneClimateEntity(manager, subentry)
+        ZoneClimateEntity(manager, subentry, unit)
         for subentry in entry.subentries.values()
         if subentry.subentry_type == "zone" and subentry.subentry_id in manager.zones
     ]
@@ -39,24 +40,28 @@ class ZoneClimateEntity(ClimateEntity):
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT_COOL]
     _attr_min_temp = 16.0
     _attr_max_temp = 32.0
-    _attr_target_temp_step = 0.5
-    _attr_precision = 1
+    _attr_target_temperature_step = 0.5
     _attr_should_poll = False
 
-    def __init__(self, manager, subentry) -> None:
+    def __init__(self, manager, subentry, unit) -> None:
         self._manager = manager
         self._subentry_id = subentry.subentry_id
         self._zone = manager.zones[self._subentry_id]
         self._attr_name = self._zone.name
         self._attr_unique_id = subentry.subentry_id
+        # Required in HA 2026.x: ClimateEntity declares the annotation with no
+        # default, so every subclass must set it (same pattern as
+        # generic_thermostat, which receives the unit from its platform setup).
+        self._attr_native_temperature_unit = unit
 
     # --- views over manager state ---
+    # HA 2026.x renamed these to native_*; the old names are deprecation shims.
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         return self._zone.current_temperature
 
     @property
-    def temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         return self._zone.setpoint
 
     @property
@@ -85,7 +90,9 @@ class ZoneClimateEntity(ClimateEntity):
         }
 
     # --- commands -> manager ---
-    async def async_set_temperature(self, temperature=None, **kwargs) -> None:
+    async def async_set_temperature(self, **kwargs) -> None:
+        # 2026.x contract: service data arrives as kwargs.
+        temperature = kwargs.get("temperature")
         if temperature is not None:
             await self._manager.async_set_setpoint(self._subentry_id, float(temperature))
 

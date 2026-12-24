@@ -29,7 +29,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import storage
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 
 from .const import (
     CONF_DAMPER_COVER,
@@ -228,8 +228,9 @@ class ZoneClimateManager:
             self._pending_eval = None
             await self._evaluate()
 
-        self._pending_eval = self.hass.async_call_later(
-            EVAL_DEBOUNCE_SECONDS, _run
+        # hass.async_call_later was removed in HA 2026.x — use the helper.
+        self._pending_eval = async_call_later(
+            self.hass, EVAL_DEBOUNCE_SECONDS, _run
         )
 
     async def _async_poll(self, now=None) -> None:
