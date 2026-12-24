@@ -1,0 +1,16 @@
+{
+  "domain": "zone_climate",
+  "name": "Zone Climate",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [],
+  "after_dependencies": ["climate", "cover"],
+  "documentation": "https://github.com/eatoff8/zone-climate",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_url": "https://github.com/eatoff8/zone-climate/issues",
+  "loggers": ["custom_components.zone_climate"],
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

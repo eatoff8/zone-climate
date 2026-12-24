@@ -1,0 +1,95 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Zone Climate",
+        "description": "Per-room control for a zoned ducted AC. Point this at the main AC climate entity; add each room as a zone afterwards.",
+        "data": {
+          "main_climate_entity": "Main AC climate entity",
+          "hysteresis": "Hysteresis (°C)",
+          "preferred_mode": "Preferred mode",
+          "mode_memory": "Remember manual heat/cool choice",
+          "mode_preference_helper": "Mode-memory helper entity",
+          "house_empty_group": "House-occupied group (optional)",
+          "setback_temperature": "House-empty setback setpoint (°C, optional)",
+          "window_guard_sensor": "House-wide window sensor (optional)"
+        },
+        "data_description": {
+          "hysteresis": "A zone calls when its temperature is more than this far from its setpoint.",
+          "preferred_mode": "Mode restored when a zone starts calling and the unit is idle.",
+          "mode_memory": "When on, the last mode you manually set on the main AC is resumed on demand.",
+          "mode_preference_helper": "Entity used to store the remembered mode (e.g. input_select.ac_mode_preference).",
+          "house_empty_group": "On/ home entity that is 'on' when anyone is home. When off, all enabled zones use the setback setpoint.",
+          "setback_temperature": "Setpoint used for all enabled zones while the house is empty.",
+          "window_guard_sensor": "A binary sensor that is 'on' when a window is open; closes every zone's damper while open."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Zone Climate settings",
+        "data": {
+          "main_climate_entity": "Main AC climate entity",
+          "hysteresis": "Hysteresis (°C)",
+          "preferred_mode": "Preferred mode",
+          "mode_memory": "Remember manual heat/cool choice",
+          "mode_preference_helper": "Mode-memory helper entity",
+          "house_empty_group": "House-occupied group (optional)",
+          "setback_temperature": "House-empty setback setpoint (°C, optional)",
+          "window_guard_sensor": "House-wide window sensor (optional)"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "zone": {
+      "title": "Zone",
+      "step": {
+        "user": {
+          "title": "Add zone",
+          "description": "Add a room: its temperature sensor and damper cover.",
+          "data": {
+            "name": "Zone name",
+            "temperature_sensor": "Room temperature sensor",
+            "damper_cover": "Zone damper cover",
+            "max_damper": "Max damper (%)",
+            "min_damper": "Trickle damper (%)",
+            "setpoint": "Setpoint (°C)",
+            "enabled": "Enabled",
+            "hysteresis": "Hysteresis override (°C)",
+            "schedule_sensor": "Schedule sensor (optional)",
+            "schedule_setpoint": "Schedule setpoint (°C, optional)",
+            "window_sensor": "Window sensor (optional)"
+          },
+          "data_description": {
+            "name": "Used for the climate entity name, e.g. 'Great Room' -> climate.great_room.",
+            "max_damper": "Damper opening while the zone is calling.",
+            "min_damper": "Trickle opening while satisfied (never fully closed).",
+            "hysteresis": "Leave blank to use the house-wide hysteresis.",
+            "schedule_sensor": "A schedule/binary sensor that is 'on' when a scheduled setpoint should apply.",
+            "schedule_setpoint": "Setpoint used while the schedule sensor is on.",
+            "window_sensor": "Binary sensor 'on' when this zone's window is open; closes the damper while open."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit zone",
+          "data": {
+            "name": "Zone name",
+            "temperature_sensor": "Room temperature sensor",
+            "damper_cover": "Zone damper cover",
+            "max_damper": "Max damper (%)",
+            "min_damper": "Trickle damper (%)",
+            "setpoint": "Setpoint (°C)",
+            "enabled": "Enabled",
+            "hysteresis": "Hysteresis override (°C)",
+            "schedule_sensor": "Schedule sensor (optional)",
+            "schedule_setpoint": "Schedule setpoint (°C, optional)",
+            "window_sensor": "Window sensor (optional)"
+          }
+        }
+      }
+    }
+  }
+}
