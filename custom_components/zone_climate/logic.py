@@ -10,7 +10,15 @@ from __future__ import annotations
 
 from typing import Literal
 
-from .const import DEMAND_COOL, DEMAND_HEAT, DEMAND_IDLE, DEMAND_OFF
+from .const import (
+    CONTROL_MODE_AUTO,
+    CONTROL_MODE_MANUAL,
+    CONTROL_MODE_OFF,
+    DEMAND_COOL,
+    DEMAND_HEAT,
+    DEMAND_IDLE,
+    DEMAND_OFF,
+)
 
 Demand = Literal["off", "cool", "heat", "idle"]
 
@@ -135,3 +143,41 @@ def demand_to_action(demand: Demand) -> str:
         DEMAND_HEAT: "heating",
         DEMAND_IDLE: "idle",
     }[demand]
+
+
+# ---------------- master control mode (v1.1.0) ----------------
+
+
+def control_mode_matrix(mode: str) -> dict:
+    """What each control path does for a master control mode.
+
+    Pure and testable: the manager gates every automatic path on these flags so
+    the whole mode x control-path matrix can be unit-tested without a HA
+    runtime. ``sense`` (reading current temperatures) is always on so the zone
+    cards keep displaying; everything else depends on the mode.
+
+      auto   -> full automatic control (v1.0.x behaviour, unchanged)
+      manual -> no automatic control; zone on/off drives that damper directly
+      off    -> fully inert; zone commands are safe no-ops, zero writes
+    """
+    auto = mode == CONTROL_MODE_AUTO
+    return {
+        "sense": True,  # current temperatures keep updating in every mode
+        "demand_eval": auto,  # hysteresis demand computation
+        "damper_loop": auto,  # automatic damper re-commands
+        "arbiter": auto,  # main climate.ac mode writes
+        "conflict_notify": auto,  # heat/cool conflict notification
+        "mode_memory": auto,  # remember a manual heat/cool choice
+        "zone_commands": mode != CONTROL_MODE_OFF,  # zone on/off + setpoint honoured
+        "manual_remote": mode == CONTROL_MODE_MANUAL,  # zone on/off drives the damper
+    }
+
+
+def manual_zone_damper_target(enabled: bool, max_damper: int) -> int:
+    """Damper target for a zone under manual remote control.
+
+    In ``manual`` mode the zone climate card is a remote: zone on (heat_cool)
+    opens the damper to its configured max, zone off closes it to 0%. No
+    hysteresis, window guard or trickle is applied — the user is in control.
+    """
+    return int(max_damper) if enabled else 0

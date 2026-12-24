@@ -14,7 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import CONTROL_MODE_OFF, DOMAIN
 from .logic import demand_to_action
 
 
@@ -66,10 +66,17 @@ class ZoneClimateEntity(ClimateEntity):
 
     @property
     def hvac_mode(self) -> HVACMode:
+        # Off mode: the entity is passive and shows `off` regardless of the
+        # zone's stored enabled flag (that flag is preserved for the return to
+        # auto). Current temperature keeps updating; control actions are no-ops.
+        if self._manager.control_mode == CONTROL_MODE_OFF:
+            return HVACMode.OFF
         return HVACMode.OFF if not self._zone.enabled else HVACMode.HEAT_COOL
 
     @property
     def hvac_action(self) -> HVACAction:
+        if self._manager.control_mode == CONTROL_MODE_OFF:
+            return HVACAction.OFF
         return HVACAction(demand_to_action(self._zone.demand))
 
     @property

@@ -9,6 +9,7 @@ DOMAIN: Final = "zone_climate"
 # --- House-level config keys (config entry data) ---
 CONF_MAIN_CLIMATE_ENTITY: Final = "main_climate_entity"
 CONF_HYSTERESIS: Final = "hysteresis"
+CONF_CONTROL_MODE: Final = "control_mode"
 CONF_PREFERRED_MODE: Final = "preferred_mode"
 CONF_MODE_MEMORY: Final = "mode_memory"
 CONF_MODE_PREFERENCE_HELPER: Final = "mode_preference_helper"
@@ -37,6 +38,17 @@ DEFAULT_MAX_DAMPER: Final = 100
 DEFAULT_MIN_DAMPER: Final = 20
 DEFAULT_SETPOINT: Final = 21.0
 DEFAULT_MODE_PREFERENCE_HELPER: Final = "input_select.ac_mode_preference"
+
+# --- Master control mode (house-level kill switch / manual remote) ---
+# auto   = full automatic control (v1.0.x behaviour, unchanged)
+# manual = no automatic control; zone climate cards act as manual remotes
+# off    = fully inert; zero writes of any kind, no auto-recovery
+CONTROL_MODE_AUTO: Final = "auto"
+CONTROL_MODE_MANUAL: Final = "manual"
+CONTROL_MODE_OFF: Final = "off"
+CONTROL_MODES: Final = (CONTROL_MODE_AUTO, CONTROL_MODE_MANUAL, CONTROL_MODE_OFF)
+# Existing installs upgrade to `auto` so behaviour is preserved exactly.
+DEFAULT_CONTROL_MODE: Final = CONTROL_MODE_AUTO
 
 # Climate entity temperature bounds (virtual zone setpoints).
 # Step is 0.5 (not the AC hardware's 1) so half-degree setpoints such as the

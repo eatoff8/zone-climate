@@ -10,6 +10,9 @@ with a proper controller:
 - **A per-zone damper control loop** — event-driven, with anti-chatter.
 - **A central mode arbiter** — the only writer of the main `climate.ac` mode, with
   heat/cool conflict detection the old automation lacked.
+- **A master Auto/Manual/Off control mode** — a kill switch (`off`) and a manual-remote
+  mode (`manual`) where each room card drives its own damper, so you can disable automatic
+  control entirely or take manual command. See [Master control mode](#master-control-mode-auto--manual--off).
 
 It layers **on top of** the existing `advantage_air` integration using only HA
 services and state (`cover.set_cover_position`, `climate.set_hvac_mode`, state reads).
@@ -81,6 +84,39 @@ it a config option is a noted future extension.
 
 ---
 
+## Master control mode (Auto / Manual / Off)
+
+A house-level **`select.control_mode`** entity — and the *Master control mode* field in the
+house/options form — decides whether, and how, the integration controls anything. It defaults
+to **`auto`**, so an existing install behaves **exactly** as before the upgrade.
+
+| Mode | What the integration does |
+|---|---|
+| **`auto`** | Full automatic control — everything above (damper loop, mode arbiter, conflict notification, policy layer). |
+| **`manual`** | **All automatic control stops.** No demand evaluation, no damper re-commands, and **no writes to `climate.ac` whatsoever** (no fan_only, no resume, no conflict logic, no notifications). Each zone climate card becomes a **manual remote**: turning a zone **on** (`heat_cool`) opens that damper to its configured **max %**; turning it **off** closes it to **0%**. Hand-set damper positions **stick** (nothing re-commands them). Setpoint changes are stored (persisted for the return to `auto`) but have no automatic effect. Current temperatures keep updating. |
+| **`off`** | **Disabled completely.** Zero writes of any kind (mode, dampers, notifications); no auto-recovery. Zone climate cards are **passive**: `current_temperature` keeps updating, `hvac_mode` shows `off`, and control actions (setpoint, on/off) are safe no-ops. Switching to `off` changes **nothing physical** — dampers and the AC mode are left exactly as found. |
+
+### Transitions
+
+- **auto → manual / off**, and **manual → off**: no physical changes (dampers and the AC mode are left as found).
+- **manual / off → auto**: the coordinator resumes; dampers move to their computed targets at the next evaluation — **hand-set damper positions may snap back** to the automatic target. This is expected.
+- Mode changes take effect **immediately** (event-driven); no Home Assistant restart is required.
+
+### Setting it
+
+- **Dashboard / voice:** the `select.control_mode` entity — *"set the zone climate control mode
+  to manual"*, *"turn zone climate off"*.
+- **Options flow:** integration → **Configure** → *Master control mode*.
+
+Both write the same house-level setting, so there is a single source of truth. The mode is
+persisted and survives restarts and reloads.
+
+> **`hvac_action` in each mode:** `manual` shows `idle` for an open (on) zone and `off` for a
+> closed (off) zone — the damper state, not an automatic demand. `off` always shows `off`.
+> `auto` shows the usual `cooling` / `heating` / `idle` / `off`.
+
+---
+
 ## Installation (Marketplace / HACS custom repository)
 
 This repo is laid out as a HACS custom-integration repository
@@ -103,6 +139,7 @@ No YAML is required. Everything is configured through the UI.
 |---|---|
 | Main AC climate entity | the `climate.*` entity of the main unit (e.g. `climate.ac`) |
 | Hysteresis (°C) | global demand band (default 0.5) |
+| Master control mode | **Auto / Manual / Off** — see [Master control mode](#master-control-mode-auto--manual--off) (default `auto`) |
 | Preferred mode | heat/cool resumed on demand (default cool) |
 | Remember manual heat/cool choice | toggle mode memory |
 | Mode-memory helper entity | where the remembered mode is stored (default `input_select.ac_mode_preference`) |
@@ -239,18 +276,19 @@ To revert to the old automation:
 
 - `custom_components/zone_climate/logic.py` holds **all** decision logic as pure
   functions (no HA imports) — `compute_demand`, `effective_setpoint`, `damper_target`,
-  `arbitrate_mode`.
+  `arbitrate_mode`, `control_mode_matrix`, `manual_zone_damper_target`.
 - `tests/test_logic.py` unit-tests them. Run: `python3 tests/test_logic.py` (or pytest).
 - `__init__.py` is the HA I/O around the logic (event loop, service calls, persistence);
-  `climate.py` is the entity view; `config_flow.py` is the house flow + zone subentry
-  flow + options flow.
+  `climate.py` is the zone entity view; `select.py` is the master control-mode selector;
+  `config_flow.py` is the house flow + zone subentry flow + options flow.
 
 ### Layout
 
 ```
 custom_components/zone_climate/
-  __init__.py        # setup, ZoneClimateManager (control loop + arbiter), persistence
+  __init__.py        # setup, ZoneClimateManager (control loop + arbiter + mode gating), persistence
   climate.py         # ZoneClimateEntity (climate platform)
+  select.py          # ControlModeSelect (master Auto/Manual/Off selector)
   config_flow.py     # house ConfigFlow + zone ConfigSubentryFlow + OptionsFlow
   logic.py           # pure decision functions (tested)
   const.py           # keys + defaults

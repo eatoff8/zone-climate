@@ -25,6 +25,7 @@ from homeassistant.helpers import selector as sel
 from homeassistant.util import slugify
 
 from .const import (
+    CONF_CONTROL_MODE,
     CONF_DAMPER_COVER,
     CONF_HOUSE_EMPTY_GROUP,
     CONF_HYSTERESIS,
@@ -44,6 +45,8 @@ from .const import (
     CONF_ZONE_HYSTERESIS,
     CONF_ZONE_NAME,
     CONF_ZONE_SETPOINT,
+    CONTROL_MODES,
+    DEFAULT_CONTROL_MODE,
     DEFAULT_HYSTERESIS,
     DEFAULT_MAX_DAMPER,
     DEFAULT_MIN_DAMPER,
@@ -76,6 +79,12 @@ def house_schema(defaults: dict | None = None) -> vol.Schema:
             vol.Required(
                 CONF_HYSTERESIS, default=d.get(CONF_HYSTERESIS, DEFAULT_HYSTERESIS)
             ): _num(0.1, 3.0, 0.1, "°C"),
+            vol.Required(
+                CONF_CONTROL_MODE,
+                default=d.get(CONF_CONTROL_MODE, DEFAULT_CONTROL_MODE),
+            ): sel.SelectSelector(
+                {"options": list(CONTROL_MODES), "custom_value": False}
+            ),
             vol.Required(
                 CONF_PREFERRED_MODE,
                 default=d.get(CONF_PREFERRED_MODE, DEFAULT_PREFERRED_MODE),

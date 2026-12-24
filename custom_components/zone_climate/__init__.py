@@ -32,6 +32,7 @@ from homeassistant.helpers import storage
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 
 from .const import (
+    CONF_CONTROL_MODE,
     CONF_DAMPER_COVER,
     CONF_HOUSE_EMPTY_GROUP,
     CONF_HYSTERESIS,
@@ -51,7 +52,9 @@ from .const import (
     CONF_ZONE_HYSTERESIS,
     CONF_ZONE_NAME,
     CONF_ZONE_SETPOINT,
+    CONTROL_MODES,
     COVER_RECOMMAND_SECONDS,
+    DEFAULT_CONTROL_MODE,
     DEFAULT_HYSTERESIS,
     DEFAULT_MAX_DAMPER,
     DEFAULT_MIN_DAMPER,
@@ -71,11 +74,18 @@ from .const import (
     SUBENTRY_TYPE_ZONE,
     TEMP_STEP,
 )
-from .logic import arbitrate_mode, compute_demand, damper_target, effective_setpoint
+from .logic import (
+    arbitrate_mode,
+    compute_demand,
+    control_mode_matrix,
+    damper_target,
+    effective_setpoint,
+    manual_zone_damper_target,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[str] = ["climate"]
+PLATFORMS: list[str] = ["climate", "select"]
 
 CONFLICT_NOTIFICATION_ID = f"{DOMAIN}_conflict"
 
@@ -142,6 +152,16 @@ class ZoneClimateManager:
         self.house_hysteresis: float = float(
             self._cfg(CONF_HYSTERESIS, DEFAULT_HYSTERESIS)
         )
+        # Master control mode (house-level option). An unknown/missing value
+        # falls back to auto, so an upgrade preserves the v1.0.x behaviour
+        # exactly and the integration is never left inert by accident. The path
+        # matrix derived from it is the tested source of truth gating every
+        # control path below; it only changes via async_set_control_mode.
+        mode = self._cfg(CONF_CONTROL_MODE, DEFAULT_CONTROL_MODE)
+        self.control_mode: str = (
+            mode if mode in CONTROL_MODES else DEFAULT_CONTROL_MODE
+        )
+        self._paths: dict[str, bool] = control_mode_matrix(self.control_mode)
         self.preferred_mode_cfg: str = self._cfg(
             CONF_PREFERRED_MODE, DEFAULT_PREFERRED_MODE
         )
@@ -210,7 +230,11 @@ class ZoneClimateManager:
     @callback
     def _async_state_changed(self, event: Event) -> None:
         entity_id = event.data.get("entity_id")
-        if entity_id == self.main_climate and self.mode_memory:
+        if (
+            entity_id == self.main_climate
+            and self.mode_memory
+            and self._paths["mode_memory"]
+        ):
             new_state = event.data.get("new_state")
             if new_state is not None and new_state.state in ("heat", "cool"):
                 self.hass.async_create_task(
@@ -268,42 +292,64 @@ class ZoneClimateManager:
         if not self.zones:
             return
         house_empty = self._check_house_empty()
+        paths = self._paths
         for zs in self.zones.values():
+            # Sense phase runs in every mode: current temperatures keep
+            # displaying even when automatic control is off.
             zs.house_empty = house_empty
             zs.current_temperature = self._read_float(zs.sensor)
-            zs.schedule_active = bool(zs.schedule_sensor and self._is_on(zs.schedule_sensor))
-            zs.effective_setpoint = effective_setpoint(
-                zs.setpoint,
-                zs.schedule_active,
-                zs.schedule_setpoint,
-                house_empty,
-                self.setback_temperature,
-            )
-            zs.hysteresis_used = (
-                zs.hysteresis_override
-                if zs.hysteresis_override is not None
-                else self.house_hysteresis
-            )
-            if not zs.enabled:
-                zs.calling_cool = zs.calling_heat = False
-                zs.demand = DEMAND_OFF
-            else:
-                cc, ch = compute_demand(
-                    zs.current_temperature, zs.effective_setpoint, zs.hysteresis_used
+            if paths["demand_eval"]:
+                zs.schedule_active = bool(
+                    zs.schedule_sensor and self._is_on(zs.schedule_sensor)
                 )
-                zs.calling_cool, zs.calling_heat = cc, ch
-                zs.demand = DEMAND_COOL if cc else DEMAND_HEAT if ch else DEMAND_IDLE
-            zs.window_open = self._check_window(zs)
-            zs.target_position = damper_target(
-                zs.enabled,
-                zs.calling_cool or zs.calling_heat,
-                zs.window_open,
-                zs.max_damper,
-                zs.min_damper,
-            )
-            await self._command_cover(zs)
+                zs.effective_setpoint = effective_setpoint(
+                    zs.setpoint,
+                    zs.schedule_active,
+                    zs.schedule_setpoint,
+                    house_empty,
+                    self.setback_temperature,
+                )
+                zs.hysteresis_used = (
+                    zs.hysteresis_override
+                    if zs.hysteresis_override is not None
+                    else self.house_hysteresis
+                )
+                if not zs.enabled:
+                    zs.calling_cool = zs.calling_heat = False
+                    zs.demand = DEMAND_OFF
+                else:
+                    cc, ch = compute_demand(
+                        zs.current_temperature,
+                        zs.effective_setpoint,
+                        zs.hysteresis_used,
+                    )
+                    zs.calling_cool, zs.calling_heat = cc, ch
+                    zs.demand = (
+                        DEMAND_COOL if cc else DEMAND_HEAT if ch else DEMAND_IDLE
+                    )
+                zs.window_open = self._check_window(zs)
+                zs.target_position = damper_target(
+                    zs.enabled,
+                    zs.calling_cool or zs.calling_heat,
+                    zs.window_open,
+                    zs.max_damper,
+                    zs.min_damper,
+                )
+                await self._command_cover(zs)
+            elif paths["manual_remote"]:
+                # Manual mode: the zone card is a remote. The damper target is a
+                # pure function of zone on/off; nothing is re-commanded here so
+                # hand-set damper positions stick (async_set_enabled commands).
+                # No automatic demand exists, so clear any stale calling flags.
+                zs.calling_cool = zs.calling_heat = False
+                zs.target_position = manual_zone_damper_target(
+                    zs.enabled, zs.max_damper
+                )
+                zs.demand = DEMAND_IDLE if zs.enabled else DEMAND_OFF
+            # off mode: control state stays frozen (passive); sense-only above.
             self._refresh(zs.key)
-        await self._arbitrate()
+        if paths["arbiter"]:
+            await self._arbitrate()
 
     async def _command_cover(self, zs: ZoneState) -> None:
         st = self.hass.states.get(zs.cover)
@@ -455,23 +501,61 @@ class ZoneClimateManager:
             cb()
 
     # ---- commands from climate entities ----
+    async def async_set_control_mode(self, mode: str) -> None:
+        """Set the master control mode (from the select entity).
+
+        The mode is a house-level option. It is reflected in memory at once — so
+        this manager gates its control paths on the new mode immediately and the
+        select entity shows the new state — and persisted to the entry options.
+        The config-entry update listener then reloads the entry, which re-creates
+        the manager with the new mode and applies it; no HA restart is required.
+        Resuming ``auto`` re-commands the dampers to their computed targets at
+        the next evaluation; ``manual``/``off`` transitions are physically inert.
+        """
+        if mode not in CONTROL_MODES or mode == self.control_mode:
+            return
+        self.control_mode = mode
+        self._paths = control_mode_matrix(mode)
+        await self.hass.config_entries.async_update_entry(
+            self.entry,
+            options={**self.entry.options, CONF_CONTROL_MODE: mode},
+        )
+
     async def async_set_setpoint(self, zone_key: str, value: float) -> None:
         zs = self.zones.get(zone_key)
         if zs is None:
             return
+        if not self._paths["zone_commands"]:
+            return  # off: the integration is inert; commands are safe no-ops
         value = max(MIN_TEMP, min(MAX_TEMP, float(value)))
         value = round(value / TEMP_STEP) * TEMP_STEP
         zs.setpoint = value
         await self._save_runtime()
-        await self._evaluate()
+        if self._paths["demand_eval"]:
+            await self._evaluate()
+        else:
+            # manual: the setpoint is stored for the return to auto but has no
+            # automatic effect; just refresh so the card shows the new value.
+            self._refresh(zs.key)
 
     async def async_set_enabled(self, zone_key: str, enabled: bool) -> None:
         zs = self.zones.get(zone_key)
         if zs is None:
             return
+        if not self._paths["zone_commands"]:
+            return  # off: the integration is inert; commands are safe no-ops
         zs.enabled = bool(enabled)
         await self._save_runtime()
-        await self._evaluate()
+        if self._paths["manual_remote"]:
+            # Manual remote: zone on -> damper to its max, off -> 0%. Commanded
+            # immediately; no hysteresis/window/trickle is applied.
+            zs.calling_cool = zs.calling_heat = False
+            zs.target_position = manual_zone_damper_target(zs.enabled, zs.max_damper)
+            zs.demand = DEMAND_IDLE if zs.enabled else DEMAND_OFF
+            await self._command_cover(zs)
+            self._refresh(zs.key)
+        else:
+            await self._evaluate()
 
     async def _save_runtime(self) -> None:
         if self._store is None:

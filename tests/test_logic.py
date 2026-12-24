@@ -190,6 +190,100 @@ def test_demand_to_action():
     assert demand_to_action("idle") == "idle"
 
 
+# ---------------- master control mode (v1.1.0) ----------------
+
+AUTO = const.CONTROL_MODE_AUTO
+MANUAL = const.CONTROL_MODE_MANUAL
+OFF = const.CONTROL_MODE_OFF
+
+# The full mode x control-path matrix the manager gates on. Every automatic
+# path must be off in manual/off; zone commands must be no-ops in off.
+ALL_PATHS = (
+    "sense",
+    "demand_eval",
+    "damper_loop",
+    "arbiter",
+    "conflict_notify",
+    "mode_memory",
+    "zone_commands",
+    "manual_remote",
+)
+
+
+def test_control_mode_matrix_full_auto():
+    # auto == today's (v1.0.x) behaviour: every automatic path on, no manual remote
+    m = logic.control_mode_matrix(AUTO)
+    assert set(m) == set(ALL_PATHS)
+    assert m["sense"] and m["demand_eval"] and m["damper_loop"]
+    assert m["arbiter"] and m["conflict_notify"] and m["mode_memory"]
+    assert m["zone_commands"] and m["manual_remote"] is False
+
+
+def test_control_mode_matrix_full_manual():
+    # manual: ALL automatic control stops; zone cards become manual remotes
+    m = logic.control_mode_matrix(MANUAL)
+    assert m["sense"] is True  # temps keep displaying
+    assert m["demand_eval"] is False
+    assert m["damper_loop"] is False
+    assert m["arbiter"] is False
+    assert m["conflict_notify"] is False
+    assert m["mode_memory"] is False
+    assert m["zone_commands"] is True  # on/off + setpoint still honoured
+    assert m["manual_remote"] is True  # on/off drives the damper directly
+
+
+def test_control_mode_matrix_full_off():
+    # off: fully inert — no automatic control AND zone commands are no-ops
+    m = logic.control_mode_matrix(OFF)
+    assert m["sense"] is True  # temps keep displaying
+    assert m["demand_eval"] is False
+    assert m["damper_loop"] is False
+    assert m["arbiter"] is False
+    assert m["conflict_notify"] is False
+    assert m["mode_memory"] is False
+    assert m["zone_commands"] is False  # safe no-ops
+    assert m["manual_remote"] is False
+
+
+def test_control_mode_matrix_sense_always_on():
+    # current temperature must keep updating in every mode
+    for mode in const.CONTROL_MODES:
+        assert logic.control_mode_matrix(mode)["sense"] is True
+
+
+def test_control_mode_matrix_no_auto_writes_outside_auto():
+    # The spec's core guarantee: no writes to climate.ac / dampers / notifications
+    # unless the mode is auto (arbiter + conflict_notify + damper_loop all off).
+    for mode in (MANUAL, OFF):
+        m = logic.control_mode_matrix(mode)
+        assert m["arbiter"] is False
+        assert m["conflict_notify"] is False
+        assert m["damper_loop"] is False
+
+
+def test_manual_zone_damper_target():
+    # zone on -> its max damper; zone off -> 0. No trickle, no window guard.
+    assert logic.manual_zone_damper_target(True, 100) == 100
+    assert logic.manual_zone_damper_target(True, 70) == 70
+    assert logic.manual_zone_damper_target(True, 0) == 0
+    assert logic.manual_zone_damper_target(False, 100) == 0
+    assert logic.manual_zone_damper_target(False, 70) == 0
+
+
+def test_manual_target_differs_from_auto_trickle():
+    # In auto a satisfied zone trickles (min_damper) and an open window closes
+    # it; in manual the target is purely max-when-on, ignoring both.
+    assert logic.damper_target(True, False, False, 100, 20) == 20  # auto trickle
+    assert logic.damper_target(True, True, True, 100, 20) == 0  # auto window closed
+    assert logic.manual_zone_damper_target(True, 100) == 100  # manual on -> max
+    assert logic.manual_zone_damper_target(False, 100) == 0  # manual off -> 0
+
+
+def test_control_modes_tuple_is_ordered_and_complete():
+    assert const.CONTROL_MODES == (AUTO, MANUAL, OFF)
+    assert const.DEFAULT_CONTROL_MODE == AUTO  # upgrades preserve behaviour
+
+
 # ---------------- runner ----------------
 
 def _run_all():
