@@ -16,6 +16,7 @@ I/O around them.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import time
 from datetime import timedelta
@@ -516,10 +517,16 @@ class ZoneClimateManager:
             return
         self.control_mode = mode
         self._paths = control_mode_matrix(mode)
-        await self.hass.config_entries.async_update_entry(
+        result = self.hass.config_entries.async_update_entry(
             self.entry,
             options={**self.entry.options, CONF_CONTROL_MODE: mode},
         )
+        # HA 2026.12 made async_update_entry synchronous (returns bool);
+        # awaiting the result raised TypeError: 'bool' object can't be awaited
+        # (caught live: the mode applied and persisted, but every select_option
+        # call 500'd). Await only when the platform still returns awaitable.
+        if inspect.isawaitable(result):
+            await result
 
     async def async_set_setpoint(self, zone_key: str, value: float) -> None:
         zs = self.zones.get(zone_key)
